@@ -148,6 +148,17 @@ export const infoPageSchema = z.object({
   lead: str,
   sections: z.array(z.object({ heading: z.string(), body: z.string() })).default([]),
   sortOrder: z.coerce.number().int().default(0),
+  published: z.boolean().default(true),
+  seoTitle: optStr,
+  seoDescription: optStr,
+  coverImage: optStr,
+  jsonLd: optStr.refine((v) => {
+    if (!v) return true;
+    try { JSON.parse(v); return true; } catch { return false; }
+  }, "JSON-LD is not valid JSON"),
+  html: str,
+  css: str,
+  doc: sectionsDocSchema.nullish().transform((v) => v ?? null),
 });
 
 export const subscribeSchema = z.object({

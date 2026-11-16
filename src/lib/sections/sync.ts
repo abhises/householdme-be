@@ -1,7 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../prisma.js";
 import { BUILTINS } from "./builtins.js";
-import { guidesUsing, rerenderGuide } from "./render.js";
+import { guidesUsing, pagesUsing, rerenderGuide, rerenderInfoPage } from "./render.js";
 
 /** JSON with sorted keys: the database stores JSON objects with its own key order. */
 const stable = (v: unknown): string =>
@@ -34,6 +34,8 @@ export async function syncBuiltins() {
   if (changed.length) {
     const guides = await guidesUsing(changed);
     for (const g of guides) await rerenderGuide(g.id);
-    console.log(`Section types updated: ${changed.join(", ")} · ${guides.length} posts re-rendered`);
+    const pages = await pagesUsing(changed);
+    for (const p of pages) await rerenderInfoPage(p.id);
+    console.log(`Section types updated: ${changed.join(", ")} · ${guides.length} posts, ${pages.length} pages re-rendered`);
   }
 }

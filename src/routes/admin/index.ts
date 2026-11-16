@@ -21,7 +21,7 @@ import { makeKey, storage } from "../../storage/index.js";
 import { authorSchema, awardSchema, categorySchema, cleaningServiceSchema, dealSchema, guideSchema, infoPageSchema, productSchema } from "../../schemas/content.js";
 import { requireAdmin } from "../../middleware/auth.js";
 import { crudRouter } from "./crud.js";
-import { postContext, renderDoc, rerenderGuide, sectionsDocSchema } from "../../lib/sections/render.js";
+import { pageContext, postContext, renderDoc, rerenderGuide, rerenderInfoPage, rerenderPageLinks, sectionsDocSchema } from "../../lib/sections/render.js";
 
 export const adminRouter = Router();
 
@@ -100,8 +100,10 @@ const guideAdminInclude = {
 const POST_TYPE_ENUM = z.enum(["BUYING_GUIDE", "SINGLE_REVIEW", "COMPARISON", "INFO_ARTICLE"]);
 
 /** Section types for the post editor's "Add section" list (built-ins are synced from code on startup). */
-adminRouter.get("/section-types", async (_req, res) => {
-  const types = await prisma.sectionType.findMany({ where: { scope: { in: ["any", "post"] } }, orderBy: [{ group: "asc" }, { name: "asc" }] });
+adminRouter.get("/section-types", async (req, res) => {
+  // Pages can use every post section too, plus the page-only ones (Page header, Page links).
+  const scopes = req.query.scope === "page" ? ["any", "post", "page"] : ["any", "post"];
+  const types = await prisma.sectionType.findMany({ where: { scope: { in: scopes } }, orderBy: [{ group: "asc" }, { name: "asc" }] });
   res.json({ types });
 });
 
@@ -176,6 +178,22 @@ adminRouter.use(
   }),
 );
 
+/** Renders unsaved page sections for the page editor's live preview. */
+adminRouter.post("/info-pages/preview", async (req, res) => {
+  const b = parseBody(
+    z.object({
+      doc: sectionsDocSchema,
+      slug: z.string().default("preview"),
+      title: z.string().default(""),
+      lead: z.string().default(""),
+      coverImage: z.string().nullish(),
+    }),
+    req.body,
+  );
+  const html = await renderDoc(b.doc, await pageContext({ ...b, title: b.title || "Untitled", updatedAt: new Date() }));
+  res.json({ html });
+});
+
 adminRouter.use(
   "/info-pages",
   crudRouter({
@@ -184,6 +202,13 @@ adminRouter.use(
     schema: infoPageSchema,
     orderBy: [{ sortOrder: "asc" }, { title: "asc" }],
     searchFields: ["title", "slug"],
+    boolFilters: { published: "published" },
+    // section-based pages: render the stored HTML from the sections after every save
+    afterWrite: async (p) => {
+      await rerenderPageLinks(p.id);
+      return (await rerenderInfoPage(p.id)) ? prisma.infoPage.findUnique({ where: { id: p.id } }) : p;
+    },
+    afterDelete: () => rerenderPageLinks(),
   }),
 );
 

@@ -1,3 +1,4 @@
+import { prisma } from '../prisma.js';
 import type { FieldDef } from './fields.js';
 
 /**
@@ -8,7 +9,7 @@ import type { FieldDef } from './fields.js';
 export type Builtin = {
   key: string; name: string; group: string; description: string; version: number;
   fields: FieldDef[]; template: string; sample: Record<string, unknown>;
-  tocLabel?: string; placement?: 'top' | 'body' | 'bottom'; scope?: 'any' | 'post' | 'home';
+  tocLabel?: string; placement?: 'top' | 'body' | 'bottom'; scope?: 'any' | 'post' | 'home' | 'page';
   /** Code-only extra step before rendering (custom types can't have one). */
   prepare?: (data: Record<string, unknown>, post: Record<string, unknown>) => void;
   /** Code-only step that loads live data (latest posts, categories …) when the section is rendered. */
@@ -19,6 +20,49 @@ const AFFILIATE = 'rel="sponsored nofollow" target="_blank"';
 const num = (s: unknown) => { const m = String(s ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : NaN; };
 
 export const BUILTINS: Builtin[] = [
+  {
+    key: 'page-header', name: 'Page header', group: 'Page', version: 2, placement: 'top', scope: 'page',
+    description: 'Big title with the photo beside it and a row of details (written by, type, updated, reading time…), like the posts. No affiliate note unless you switch it on.',
+    fields: [
+      { key: 'tag', label: 'Tag', type: 'text', placeholder: 'Transparency', help: 'Dark label above the title. Leave empty to hide it.' },
+      { key: 'lead', label: 'Intro', type: 'textarea', help: 'Leave empty to use the page lead.' },
+      { key: 'crumb', label: 'Breadcrumb', type: 'text', help: 'Defaults to the title.' },
+      { key: 'image', label: 'Photo', type: 'image', help: 'Shown beside the title. Leave empty to use the cover image.' },
+      { key: 'imageAlt', label: 'Photo description (alt text)', type: 'text' },
+      { key: 'meta', label: 'Details row', type: 'list', itemLabel: '{{label}}: {{value}}', help: 'Shown under the header, e.g. Written by / Article type / Based on.', fields: [
+        { key: 'label', label: 'Label', type: 'text', placeholder: 'Written by' },
+        { key: 'value', label: 'Value', type: 'text', placeholder: 'Michael Reynolds' },
+        { key: 'url', label: 'Link (optional)', type: 'link', placeholder: '/author/michael' },
+      ] },
+      { key: 'showUpdated', label: 'Show "Updated" date in the details row', type: 'toggle', default: true },
+      { key: 'readingTime', label: 'Reading time', type: 'text', placeholder: '5 minutes', help: 'Added to the details row when filled in.' },
+      { key: 'disclosure', label: 'Show the affiliate note', type: 'toggle', default: false },
+    ],
+    prepare: (d, post) => {
+      if (!d.image) d.image = post.coverImage ?? '';
+      if (!d.lead) d.lead = post.excerpt ?? '';
+      if (!d.crumb) d.crumb = post.title;
+      if (!d.imageAlt) d.imageAlt = post.title;
+      d.meta = ((d.meta as { label?: string; value?: string }[]) ?? []).filter((m) => m.label || m.value);
+      d.hasMeta = (d.meta as unknown[]).length > 0 || !!d.showUpdated || !!d.readingTime;
+    },
+    template: `<nav class="bq-crumbs"><a href="/">Home</a><span>{{crumb}}</span></nav>
+<div class="bq-guide-top">
+  <header class="bq-guide-head">
+    {{#tag}}<span class="bq-tag bq-tag--dark">{{tag}}</span>{{/tag}}
+    <h1 class="bq-h1">{{post.title}}</h1>
+    {{#lead}}<p class="bq-lead">{{lead}}</p>{{/lead}}
+    {{#disclosure}}<div class="bq-disclosure-row"><p class="bq-disclosure">We choose products independently. We may earn a commission through links on this page; your price stays the same. <a href="/info/money">Affiliate policy</a></p></div>{{/disclosure}}
+  </header>
+  {{#image}}<div class="bq-photo bq-guide-hero" style="aspect-ratio:16/9;min-height:0;align-self:center"><img src="{{image}}" alt="{{imageAlt}}" fetchpriority="high" decoding="async"></div>{{/image}}
+</div>
+{{#hasMeta}}<div class="bq-review-meta">
+  {{#meta}}<div>{{label}}<br><strong>{{#url}}<a href="{{url}}">{{value}}</a>{{/url}}{{^url}}{{value}}{{/url}}</strong></div>{{/meta}}
+  {{#showUpdated}}<div>Updated<br><strong>{{post.updated}}</strong></div>{{/showUpdated}}
+  {{#readingTime}}<div>Reading time<br><strong>{{readingTime}}</strong></div>{{/readingTime}}
+</div>{{/hasMeta}}`,
+    sample: { tag: 'Transparency', showUpdated: true, readingTime: '4 minutes', meta: [{ label: 'Written by', value: 'The editors', url: '/team' }] },
+  },
   {
     key: 'post-header', name: 'Header', group: 'Page', version: 2, placement: 'top', scope: 'post',
     description: 'Breadcrumbs, title, intro, author line and lead photo, filled from the post settings.',
@@ -277,6 +321,23 @@ export const BUILTINS: Builtin[] = [
     ],
     template: `<section class="bq-keep"><h2 class="bq-h2 bq-h2--rule" style="font-size:36px">{{heading}}</h2><div class="bq-keep__grid">{{#posts}}{{#post}}<a href="{{url}}"><div class="bq-photo">{{#coverImage}}<img src="{{coverImage}}" alt="" loading="lazy">{{/coverImage}}</div><span class="bq-eyebrow">{{typeLabel}}</span><strong>{{title}}</strong></a>{{/post}}{{/posts}}</div></section>`,
     sample: { heading: 'Keep reading', posts: [] },
+  },
+  {
+    key: 'page-links', name: 'Page links', group: 'Page', version: 1, scope: 'page',
+    description: 'A box linking to the other site pages (privacy, terms…), like the sidebar of the classic pages. Updates when pages change.',
+    fields: [
+      { key: 'heading', label: 'Heading', type: 'text', default: 'Transparency' },
+      { key: 'extras', label: 'Also link to "How we test" and the editorial team', type: 'toggle', default: true },
+    ],
+    load: async (d) => {
+      const pages = await prisma.infoPage.findMany({ where: { published: true }, orderBy: { sortOrder: 'asc' }, select: { slug: true, title: true } });
+      d.links = [
+        ...pages.map((p) => ({ title: p.title, url: p.slug === 'contact' ? '/contact' : `/info/${p.slug}` })),
+        ...(d.extras ? [{ title: 'How we test', url: '/how-we-test' }, { title: 'The editorial team', url: '/team' }] : []),
+      ];
+    },
+    template: `<nav class="bq-page-links" aria-label="{{heading}}">{{#heading}}<strong class="bq-page-links__title">{{heading}}</strong>{{/heading}}{{#links}}<a href="{{url}}">{{title}}</a>{{/links}}</nav>`,
+    sample: { heading: 'Transparency', extras: true, links: [{ title: 'Privacy', url: '/info/privacy' }] },
   },
   {
     key: 'custom-html', name: 'Custom HTML', group: 'Other', version: 2, tocLabel: '{{tocTitle}}',

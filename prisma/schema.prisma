@@ -219,13 +219,25 @@ model Deal {
 }
 
 model InfoPage {
-  id        String   @id @default(cuid())
-  slug      String   @unique
-  title     String
-  lead      String   @default("")
-  /// [{ heading, body }]
-  sections  Json     @default("[]")
-  sortOrder Int      @default(0)
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  title          String
+  lead           String   @default("")
+  /// Classic pages: [{ heading, body }]. Shown when the page has no `doc` and no `html`.
+  sections       Json     @default("[]")
+  sortOrder      Int      @default(0)
+  published      Boolean  @default(true)
+  seoTitle       String?
+  seoDescription String?
+  coverImage     String?
+  /// Raw JSON-LD for this page (section / HTML pages)
+  jsonLd         String?
+  /// Page body for section / HTML pages, rendered as-is. Empty = the classic template.
+  html           String   @default("")
+  /// Extra CSS for this page only
+  css            String   @default("")
+  /// Section builder document, same shape as Guide.sections. When set, `html` is rendered from it on save.
+  doc            Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

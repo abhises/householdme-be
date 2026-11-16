@@ -206,6 +206,42 @@ export async function rerenderGuide(id: string) {
   return true;
 }
 
+/* ---------- Site pages (InfoPage) built with sections ---------- */
+
+export const infoPagePath = (p: { slug: string }) => `/info/${p.slug}`;
+export type PageForContext = { slug: string; title: string; lead?: string | null; coverImage?: string | null; updatedAt?: Date | null };
+
+/** The `post` object for a site page: same shape as for posts, without author, category or test data. */
+export async function pageContext(p: PageForContext) {
+  const site = await getSetting("site");
+  const reviewer = site.reviewerSlug ? await prisma.author.findUnique({ where: { slug: site.reviewerSlug } }) : null;
+  return {
+    title: p.title, excerpt: p.lead ?? "", type: "PAGE", typeLabel: "", url: infoPagePath(p), coverImage: p.coverImage ?? "",
+    testedCount: "", testWeeks: "", topPick: "", updated: longDate(p.updatedAt ?? new Date()), published: "",
+    category: null, author: null, reviewer: person(reviewer),
+  };
+}
+
+/** Re-renders the stored HTML of one section-based page. Returns false for HTML / classic pages. */
+export async function rerenderInfoPage(id: string) {
+  const p = await prisma.infoPage.findUnique({ where: { id } });
+  if (!p || !p.doc) return false;
+  const html = await renderDoc(sectionsDocSchema.parse(p.doc), await pageContext(p));
+  if (html !== p.html) await prisma.infoPage.update({ where: { id }, data: { html, updatedAt: p.updatedAt } });
+  return true;
+}
+
+/** After a page is added, renamed or removed: refresh pages whose "Page links" list depends on it. */
+export async function rerenderPageLinks(exceptId?: string) {
+  for (const p of await pagesUsing(["page-links"])) if (p.id !== exceptId) await rerenderInfoPage(p.id);
+}
+
+/** Section-based pages that use one of the given section types. */
+export async function pagesUsing(keys: string[]) {
+  const rows = await prisma.infoPage.findMany({ where: { NOT: { doc: { equals: P.AnyNull } } }, select: { id: true, title: true, doc: true } });
+  return rows.filter((r) => ((r.doc as SectionsDoc | null)?.items ?? []).some((s) => keys.includes(s.type)));
+}
+
 /** Section-based guides that use one of the given section types. */
 export async function guidesUsing(keys: string[]) {
   const rows = await prisma.guide.findMany({ where: { NOT: { sections: { equals: P.AnyNull } } }, select: { id: true, title: true, sections: true } });

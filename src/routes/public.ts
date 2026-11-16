@@ -49,7 +49,7 @@ publicRouter.get("/layout", async (_req, res) => {
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { slug: true, name: true, _count: { select: { guides: { where: published } } } },
     }),
-    prisma.infoPage.findMany({ orderBy: { sortOrder: "asc" }, select: { slug: true, title: true } }),
+    prisma.infoPage.findMany({ where: published, orderBy: { sortOrder: "asc" }, select: { slug: true, title: true } }),
     getSetting("site"),
   ]);
   res.json({ categories, infoPages, site });
@@ -191,9 +191,11 @@ publicRouter.get("/method", async (_req, res) => {
 });
 
 publicRouter.get("/info/:slug", async (req, res) => {
+  // Signed-in admins can preview drafts (?preview=1 on the site)
+  const draftOk = req.query.preview === "1" && hasAdminSession(req);
   const page = await prisma.infoPage.findUnique({ where: { slug: req.params.slug } });
-  if (!page) throw notFound("Page");
-  const links = await prisma.infoPage.findMany({ orderBy: { sortOrder: "asc" }, select: { slug: true, title: true } });
+  if (!page || (!page.published && !draftOk)) throw notFound("Page");
+  const links = await prisma.infoPage.findMany({ where: published, orderBy: { sortOrder: "asc" }, select: { slug: true, title: true } });
   res.json({ page, links });
 });
 
@@ -225,7 +227,7 @@ publicRouter.get("/sitemap", async (_req, res) => {
     prisma.guide.findMany({ where: published, orderBy: { sortOrder: "asc" }, select: { slug: true, updatedAt: true } }),
     prisma.product.findMany({ where: { guide: published }, orderBy: { rank: "asc" }, select: { slug: true, updatedAt: true } }),
     prisma.author.findMany({ orderBy: { sortOrder: "asc" }, select: { slug: true, updatedAt: true } }),
-    prisma.infoPage.findMany({ orderBy: { sortOrder: "asc" }, select: { slug: true, updatedAt: true } }),
+    prisma.infoPage.findMany({ where: published, orderBy: { sortOrder: "asc" }, select: { slug: true, updatedAt: true } }),
   ]);
   res.json({ categories, guides, products, authors, infoPages });
 });

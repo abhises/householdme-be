@@ -29,6 +29,8 @@ interface CrudOptions {
   boolFilters?: Record<string, string>;
   /** Runs after create/update; may return a reloaded item (e.g. after deriving stored fields) */
   afterWrite?: (item: any) => Promise<any | void>;
+  /** Runs after a record is deleted (e.g. to refresh content that listed it). */
+  afterDelete?: (id: string) => Promise<void>;
 }
 
 /**
@@ -99,6 +101,7 @@ export function crudRouter(opts: CrudOptions) {
 
   r.delete("/:id", async (req, res) => {
     await delegate.delete({ where: { id: req.params.id } });
+    await opts.afterDelete?.(req.params.id);
     res.status(204).end();
   });
 
