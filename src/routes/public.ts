@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma.js";
-import { notFound, parseBody } from "../lib/http.js";
+import { HttpError, notFound, parseBody } from "../lib/http.js";
 import { getAllSettings, getSetting } from "../lib/settings.js";
-import { subscribeSchema } from "../schemas/content.js";
+import { contactSchema, subscribeSchema } from "../schemas/content.js";
 import { hasAdminSession } from "../middleware/auth.js";
 import { z } from "zod";
 
@@ -222,5 +222,29 @@ publicRouter.get("/search", async (req, res) => {
 publicRouter.post("/subscribe", async (req, res) => {
   const { email, source } = parseBody(subscribeSchema, req.body);
   await prisma.subscriber.upsert({ where: { email }, create: { email, source }, update: {} });
+  res.status(201).json({ ok: true });
+});
+
+// Small in-memory limiter for the contact form: 5 messages per IP per 15 minutes.
+const CONTACT_WINDOW_MS = 15 * 60 * 1000;
+const CONTACT_MAX = 5;
+const contactHits = new Map<string, number[]>();
+
+publicRouter.post("/contact", async (req, res) => {
+  const ip = req.ip ?? "unknown";
+  const now = Date.now();
+  const recent = (contactHits.get(ip) ?? []).filter((t) => now - t < CONTACT_WINDOW_MS);
+  if (recent.length >= CONTACT_MAX) throw new HttpError(429, "Too many messages. Please try again in a few minutes.");
+  recent.push(now);
+  contactHits.set(ip, recent);
+  if (contactHits.size > 5000) for (const [k, v] of contactHits) if (v.every((t) => now - t >= CONTACT_WINDOW_MS)) contactHits.delete(k);
+
+  const { website, ...data } = parseBody(contactSchema, req.body);
+  // Honeypot filled in: pretend it worked so bots don't retry.
+  if (!website) {
+    await prisma.contactMessage.create({
+      data: { ...data, ip, userAgent: req.get("user-agent")?.slice(0, 300) ?? null },
+    });
+  }
   res.status(201).json({ ok: true });
 });

@@ -237,6 +237,22 @@ model Subscriber {
   createdAt DateTime @default(now())
 }
 
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  topic     String   @default("general")
+  subject   String   @default("")
+  message   String
+  read      Boolean  @default(false)
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([read, createdAt])
+  @@index([createdAt])
+}
+
 model Media {
   id        String   @id @default(cuid())
   key       String   @unique

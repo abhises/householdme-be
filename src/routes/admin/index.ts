@@ -35,7 +35,7 @@ adminRouter.use(requireAdmin);
 
 // ---- Dashboard ----
 adminRouter.get("/stats", async (_req, res) => {
-  const [guides, products, categories, authors, deals, subscribers, media, infoPages, awards, recentGuides, recentSubscribers] =
+  const [guides, products, categories, authors, deals, subscribers, media, infoPages, awards, recentGuides, recentSubscribers, messages, unreadMessages, recentMessages] =
     await Promise.all([
       prisma.guide.count(),
       prisma.product.count(),
@@ -48,11 +48,19 @@ adminRouter.get("/stats", async (_req, res) => {
       prisma.award.count(),
       prisma.guide.findMany({ orderBy: { updatedAt: "desc" }, take: 5, select: { id: true, title: true, slug: true, updatedAt: true } }),
       prisma.subscriber.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
+      prisma.contactMessage.count(),
+      prisma.contactMessage.count({ where: { read: false } }),
+      prisma.contactMessage.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 5,
+        select: { id: true, name: true, email: true, subject: true, topic: true, read: true, createdAt: true },
+      }),
     ]);
   res.json({
-    counts: { guides, products, categories, authors, deals, subscribers, media, infoPages, awards },
+    counts: { guides, products, categories, authors, deals, subscribers, media, infoPages, awards, messages, unreadMessages },
     recentGuides,
     recentSubscribers,
+    recentMessages,
     storage: storage.name,
   });
 });
@@ -249,6 +257,41 @@ adminRouter.get("/subscribers/export.csv", async (_req, res) => {
 
 adminRouter.delete("/subscribers/:id", async (req, res) => {
   await prisma.subscriber.delete({ where: { id: req.params.id } });
+  res.status(204).end();
+});
+
+// ---- Contact messages ----
+adminRouter.get("/messages", async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  const status = req.query.status;
+  const { page, pageSize, skip, take } = paging(req.query);
+  const where = {
+    ...(status === "unread" ? { read: false } : status === "read" ? { read: true } : {}),
+    ...(q
+      ? {
+          OR: (["name", "email", "subject", "message"] as const).map((f) => ({ [f]: { contains: q, mode: "insensitive" as const } })),
+        }
+      : {}),
+  };
+  const [items, total, unread] = await Promise.all([
+    prisma.contactMessage.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+    prisma.contactMessage.count({ where }),
+    prisma.contactMessage.count({ where: { read: false } }),
+  ]);
+  res.json({ items, total, page, pageSize, unread });
+});
+
+adminRouter.get("/messages/unread-count", async (_req, res) => {
+  res.json({ unread: await prisma.contactMessage.count({ where: { read: false } }) });
+});
+
+adminRouter.patch("/messages/:id", async (req, res) => {
+  const read = parseBody(z.object({ read: z.boolean() }), req.body).read;
+  res.json(await prisma.contactMessage.update({ where: { id: req.params.id }, data: { read } }));
+});
+
+adminRouter.delete("/messages/:id", async (req, res) => {
+  await prisma.contactMessage.delete({ where: { id: req.params.id } });
   res.status(204).end();
 });
 

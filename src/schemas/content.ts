@@ -52,7 +52,7 @@ export const POST_TYPES = ["BUYING_GUIDE", "SINGLE_REVIEW", "COMPARISON", "INFO_
 /** Top-level paths a post slug may not take, since posts live at /<slug> */
 const RESERVED_ROOT = new Set([
   "admin", "api", "uploads", "author", "category", "review", "info", "guide", "deals", "search", "team",
-  "newsletter", "how-we-test", "sitemap", "robots", "favicon", "icon", "apple-icon", "_next",
+  "newsletter", "contact", "how-we-test", "sitemap", "robots", "favicon", "icon", "apple-icon", "_next",
 ]);
 
 export const guideSchema = z.object({
@@ -153,6 +153,18 @@ export const infoPageSchema = z.object({
 export const subscribeSchema = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address"),
   source: z.string().max(60).optional(),
+});
+
+export const CONTACT_TOPICS = ["general", "editorial", "corrections", "partnerships", "advertising", "other"] as const;
+
+export const contactSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name").max(120),
+  email: z.string().trim().toLowerCase().email("Enter a valid email address").max(200),
+  topic: z.enum(CONTACT_TOPICS).default("general"),
+  subject: z.string().trim().max(200).default(""),
+  message: z.string().trim().min(10, "Your message is a bit short (10 characters minimum)").max(5000, "Keep your message under 5000 characters"),
+  // Honeypot: real visitors never see this field, so any value means a bot.
+  website: z.string().optional(),
 });
 
 export const loginSchema = z.object({
