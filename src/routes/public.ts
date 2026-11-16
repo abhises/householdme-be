@@ -12,11 +12,34 @@ import { z } from "zod";
 export const publicRouter = Router();
 
 const authorCard = { select: { slug: true, name: true, role: true, short: true, imageUrl: true } } as const;
-const guideCardInclude = {
+/** Only the columns a guide card shows. Full bodies (html, sections, full, faq…) can be megabytes per post. */
+const guideCardSelect = {
+  id: true,
+  slug: true,
+  type: true,
+  title: true,
+  short: true,
+  intro: true,
+  modelsTested: true,
+  testWeeks: true,
+  updatedLabel: true,
+  publishedLabel: true,
+  photoNote: true,
+  coverImage: true,
+  heroImage: true,
+  sortOrder: true,
+  updatedAt: true,
   category: { select: { slug: true, name: true } },
   author: { select: { slug: true, name: true, role: true, imageUrl: true } },
   products: { select: { slug: true, name: true, rank: true }, orderBy: { rank: "asc" as const }, take: 1 },
 };
+
+/** Public lists show at most 25 items per page (?page=1, 2, …). */
+export const PUBLIC_PAGE_SIZE = 25;
+function publicPage(query: Record<string, unknown>) {
+  const page = Math.max(1, Math.floor(Number(query.page)) || 1);
+  return { page, pageSize: PUBLIC_PAGE_SIZE, skip: (page - 1) * PUBLIC_PAGE_SIZE, take: PUBLIC_PAGE_SIZE };
+}
 const published = { published: true };
 
 // Layout data: navigation categories, footer, global switches.
@@ -36,8 +59,8 @@ publicRouter.get("/home", async (_req, res) => {
   const settings = await getAllSettings();
   const { home } = settings;
   const [hero, guides, categories, testers, secondary] = await Promise.all([
-    prisma.guide.findFirst({ where: { slug: home.heroGuideSlug, ...published }, include: guideCardInclude }),
-    prisma.guide.findMany({ where: { slug: { in: home.guideSlugs }, ...published }, include: guideCardInclude }),
+    prisma.guide.findFirst({ where: { slug: home.heroGuideSlug, ...published }, select: guideCardSelect }),
+    prisma.guide.findMany({ where: { slug: { in: home.guideSlugs }, ...published }, select: guideCardSelect }),
     prisma.category.findMany({
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { slug: true, name: true, _count: { select: { guides: { where: published } } } },
@@ -53,19 +76,18 @@ publicRouter.get("/home", async (_req, res) => {
 });
 
 publicRouter.get("/categories/:slug", async (req, res) => {
-  const category = await prisma.category.findUnique({
-    where: { slug: req.params.slug },
-    include: { guides: { where: published, include: guideCardInclude, orderBy: { sortOrder: "asc" } } },
-  });
-  if (!category) throw notFound("Category");
-  const others = await prisma.category.findMany({
-    where: { id: { not: category.id } },
-    orderBy: { sortOrder: "asc" },
-    select: { slug: true, name: true },
-  });
-  const authorSlugs = [...new Set(category.guides.map((g) => g.author.slug))];
-  const authors = await prisma.author.findMany({ where: { slug: { in: authorSlugs } }, ...authorCard });
-  res.json({ category, authors, others });
+  const { page, pageSize, skip, take } = publicPage(req.query);
+  const cat = await prisma.category.findUnique({ where: { slug: req.params.slug } });
+  if (!cat) throw notFound("Category");
+  const inCat = { categoryId: cat.id, ...published };
+  const [guides, total, others, authorRows] = await Promise.all([
+    prisma.guide.findMany({ where: inCat, select: guideCardSelect, orderBy: { sortOrder: "asc" }, skip, take }),
+    prisma.guide.count({ where: inCat }),
+    prisma.category.findMany({ where: { id: { not: cat.id } }, orderBy: { sortOrder: "asc" }, select: { slug: true, name: true } }),
+    prisma.guide.findMany({ where: inCat, distinct: ["authorId"], select: { authorId: true } }),
+  ]);
+  const authors = await prisma.author.findMany({ where: { id: { in: authorRows.map((r) => r.authorId) } }, orderBy: { sortOrder: "asc" }, ...authorCard });
+  res.json({ category: { ...cat, guides }, authors, others, total, page, pageSize });
 });
 
 publicRouter.get("/guides/:slug", async (req, res) => {
@@ -83,7 +105,10 @@ publicRouter.get("/guides/:slug", async (req, res) => {
   const site = await getSetting("site");
   const [reviewer, related, compareProducts] = await Promise.all([
     prisma.author.findUnique({ where: { slug: site.reviewerSlug }, ...authorCard }),
-    prisma.guide.findMany({ where: { id: { not: guide.id }, ...published }, include: guideCardInclude, orderBy: { sortOrder: "asc" } }),
+    Promise.all([
+      prisma.guide.findMany({ where: { id: { not: guide.id }, categoryId: guide.categoryId, ...published }, select: guideCardSelect, orderBy: { sortOrder: "asc" }, take: 3 }),
+      prisma.guide.findMany({ where: { categoryId: { not: guide.categoryId }, ...published }, select: guideCardSelect, orderBy: { sortOrder: "asc" }, take: 3 }),
+    ]).then(([same, other]) => [...same, ...other]),
     // The long-form compare table/deep dives may reference products by slug
     prisma.product.findMany({ where: { guideId: guide.id } }),
   ]);
@@ -140,7 +165,13 @@ publicRouter.get("/authors/:slug", async (req, res) => {
   const isReviewer = author.slug === site.reviewerSlug;
   const guides = await prisma.guide.findMany({
     where: isReviewer ? published : { authorId: author.id, ...published },
-    include: { products: { orderBy: { rank: "asc" }, take: 1, select: { slug: true, name: true, images: true } } },
+    select: {
+      slug: true,
+      title: true,
+      coverImage: true,
+      updatedLabel: true,
+      products: { orderBy: { rank: "asc" }, take: 1, select: { slug: true, name: true, images: true } },
+    },
     orderBy: { sortOrder: "asc" },
   });
   res.json({ author, guides, isReviewer });
@@ -166,16 +197,21 @@ publicRouter.get("/info/:slug", async (req, res) => {
   res.json({ page, links });
 });
 
-publicRouter.get("/deals", async (_req, res) => {
-  const [deals, site] = await Promise.all([
+publicRouter.get("/deals", async (req, res) => {
+  const { page, pageSize, skip, take } = publicPage(req.query);
+  const where = { active: true, product: { guide: published } };
+  const [deals, total, site] = await Promise.all([
     prisma.deal.findMany({
-      where: { active: true, product: { guide: published } },
+      where,
       orderBy: { sortOrder: "asc" },
       include: { product: { include: { guide: { select: { slug: true, short: true } } } } },
+      skip,
+      take,
     }),
+    prisma.deal.count({ where }),
     getSetting("site"),
   ]);
-  res.json({ deals, site });
+  res.json({ deals, site, total, page, pageSize });
 });
 
 // Every public URL slug, used by the site's sitemap.xml. Only published content is listed.
@@ -194,29 +230,45 @@ publicRouter.get("/sitemap", async (_req, res) => {
   res.json({ categories, guides, products, authors, infoPages });
 });
 
+const POST_TYPE_LABEL: Record<string, string> = {
+  BUYING_GUIDE: "Buying guide",
+  SINGLE_REVIEW: "Review",
+  COMPARISON: "Comparison",
+  INFO_ARTICLE: "Article",
+};
+const guideResult = (g: { type: string; title: string; slug: string; modelsTested: number; category: { name: string } }) => ({
+  type: POST_TYPE_LABEL[g.type] ?? "Article",
+  title: g.title,
+  meta: g.modelsTested > 0 ? `${g.category.name} · ${g.modelsTested} models tested` : g.category.name,
+  href: `/${g.slug}`,
+});
+
 publicRouter.get("/search", async (req, res) => {
   const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
   const like = { contains: q, mode: "insensitive" as const };
+  const { page, pageSize, skip, take } = publicPage(req.query);
   if (!q) {
-    const guides = await prisma.guide.findMany({ where: published, include: guideCardInclude, orderBy: { sortOrder: "asc" } });
-    res.json({ q, results: guides.map((g) => ({ type: "Buying guide", title: g.title, meta: `${g.category.name} · ${g.modelsTested} models tested`, href: `/${g.slug}` })) });
+    const guides = await prisma.guide.findMany({ where: published, select: guideCardSelect, orderBy: { sortOrder: "asc" } });
+    const results = guides.map((g) => guideResult(g));
+    res.json({ q, results: results.slice(skip, skip + take), total: results.length, page, pageSize });
     return;
   }
   const [guides, products, authors, categories] = await Promise.all([
-    prisma.guide.findMany({ where: { ...published, OR: [{ title: like }, { short: like }, { intro: like }] }, include: guideCardInclude }),
-    prisma.product.findMany({ where: { guide: published, OR: [{ name: like }, { verdict: like }] }, include: { guide: { select: { title: true } } } }),
-    prisma.author.findMany({ where: { OR: [{ name: like }, { role: like }] } }),
-    prisma.category.findMany({ where: { OR: [{ name: like }, { intro: like }] } }),
+    prisma.guide.findMany({ where: { ...published, OR: [{ title: like }, { short: like }, { intro: like }] }, select: guideCardSelect }),
+    prisma.product.findMany({
+      where: { guide: published, OR: [{ name: like }, { verdict: like }] },
+      select: { slug: true, name: true, label: true, score: true, guide: { select: { title: true } } },
+    }),
+    prisma.author.findMany({ where: { OR: [{ name: like }, { role: like }] }, select: { slug: true, name: true, role: true } }),
+    prisma.category.findMany({ where: { OR: [{ name: like }, { intro: like }] }, select: { slug: true, name: true, intro: true } }),
   ]);
-  res.json({
-    q,
-    results: [
-      ...guides.map((g) => ({ type: "Buying guide", title: g.title, meta: `${g.category.name} · ${g.modelsTested} models tested`, href: `/${g.slug}` })),
-      ...products.map((p) => ({ type: "Review", title: `${p.name} review`, meta: `${p.label} in ${p.guide.title.toLowerCase()} · ${p.score.toFixed(1)}`, href: `/review/${p.slug}` })),
-      ...authors.map((a) => ({ type: "Editorial team", title: a.name, meta: a.role, href: `/author/${a.slug}` })),
-      ...categories.map((c) => ({ type: "Category", title: c.name, meta: c.intro, href: `/category/${c.slug}` })),
-    ],
-  });
+  const results = [
+    ...guides.map((g) => guideResult(g)),
+    ...products.map((p) => ({ type: "Review", title: `${p.name} review`, meta: `${p.label} in ${p.guide.title.toLowerCase()} · ${p.score.toFixed(1)}`, href: `/review/${p.slug}` })),
+    ...authors.map((a) => ({ type: "Editorial team", title: a.name, meta: a.role, href: `/author/${a.slug}` })),
+    ...categories.map((c) => ({ type: "Category", title: c.name, meta: c.intro, href: `/category/${c.slug}` })),
+  ];
+  res.json({ q, results: results.slice(skip, skip + take), total: results.length, page, pageSize });
 });
 
 publicRouter.post("/subscribe", async (req, res) => {
