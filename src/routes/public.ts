@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma.js";
+import type { PostType } from "../generated/prisma/enums.js";
 import { HttpError, notFound, parseBody } from "../lib/http.js";
 import { getAllSettings, getSetting } from "../lib/settings.js";
 import { contactSchema, subscribeSchema } from "../schemas/content.js";
@@ -55,12 +56,30 @@ publicRouter.get("/layout", async (_req, res) => {
   res.json({ categories, infoPages, site });
 });
 
+/** Posts for a front-page section: the picked slugs (in order), topped up with the newest posts of that type. */
+const HOME_SECTION_SIZE = 3;
+async function homeSection(type: PostType, slugs: string[], min = HOME_SECTION_SIZE) {
+  const picked = slugs.length ? await prisma.guide.findMany({ where: { slug: { in: slugs }, type, ...published }, select: guideCardSelect }) : [];
+  const ordered = slugs.map((s) => picked.find((g) => g.slug === s)).filter((g): g is (typeof picked)[number] => !!g);
+  if (ordered.length >= min) return ordered;
+  const fill = await prisma.guide.findMany({
+    where: { type, ...published, slug: { notIn: ordered.map((g) => g.slug) } },
+    select: guideCardSelect,
+    orderBy: { createdAt: "desc" },
+    take: min - ordered.length,
+  });
+  return [...ordered, ...fill];
+}
+
 publicRouter.get("/home", async (_req, res) => {
   const settings = await getAllSettings();
   const { home } = settings;
-  const [hero, guides, categories, testers, secondary] = await Promise.all([
+  const [hero, guides, reviews, comparisons, infoPosts, categories, testers, secondary] = await Promise.all([
     prisma.guide.findFirst({ where: { slug: home.heroGuideSlug, ...published }, select: guideCardSelect }),
-    prisma.guide.findMany({ where: { slug: { in: home.guideSlugs }, ...published }, select: guideCardSelect }),
+    homeSection("BUYING_GUIDE", home.guideSlugs),
+    homeSection("SINGLE_REVIEW", home.reviewSlugs ?? []),
+    homeSection("COMPARISON", home.comparisonSlugs ?? []),
+    homeSection("INFO_ARTICLE", home.infoSlugs ?? []),
     prisma.category.findMany({
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { slug: true, name: true, _count: { select: { guides: { where: published } } } },
@@ -70,9 +89,7 @@ publicRouter.get("/home", async (_req, res) => {
       ? prisma.product.findUnique({ where: { slug: home.heroSecondaryProductSlug }, select: { slug: true, name: true } })
       : null,
   ]);
-  // Keep the order configured in settings
-  const ordered = home.guideSlugs.map((s) => guides.find((g) => g.slug === s)).filter(Boolean);
-  res.json({ home, steps: settings.method.steps, hero, heroSecondary: secondary, guides: ordered, categories, testers });
+  res.json({ home, steps: settings.method.steps, hero, heroSecondary: secondary, guides, reviews, comparisons, infoPosts, categories, testers });
 });
 
 publicRouter.get("/categories/:slug", async (req, res) => {

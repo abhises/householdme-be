@@ -17,6 +17,10 @@ export const SETTING_DEFAULTS = {
     heroIntro: "For six weeks we vacuumed up cat hair, sand and oatmeal with 22 stick vacuums. Three models stood out.",
     heroSecondaryProductSlug: "vorta-s9",
     guideSlugs: ["robot-vacuums", "air-fryers", "mattresses", "coffee-makers", "dehumidifiers", "lawn-mowers"],
+    /** Hand-picked posts per section; empty slots are filled with the newest posts of that type (3 per section). */
+    reviewSlugs: [] as string[],
+    comparisonSlugs: [] as string[],
+    infoSlugs: [] as string[],
     trustFacts: [
       { value: "1,240", label: "products tested since 2019" },
       { value: "5", label: "staff testers and editors, all named" },
